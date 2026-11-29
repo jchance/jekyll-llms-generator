@@ -5,8 +5,8 @@ All notable changes to this project will be documented in this file.
 ## [0.4.0] - 2026-11-28
 
 ### Fixed
-- `llms-full.txt` bodies are now built from the page's content after Liquid has run (collected in a `pre_render` hook, before conversion and layouts). Raw `{% %}` and `{{ }}` tags no longer leak into the file, newlines are kept, and entries read as clean Markdown: `##` headings, blank-line separated paragraphs and lists, fenced code blocks, links as `[text](absolute-url)`, no HTML, entities decoded.
-- A Liquid error in one entry's body now logs a warning and leaves that body out instead of failing the build.
+- `llms-full.txt` bodies are now built from the page's content after Liquid has run, so raw `{% %}` and `{{ }}` tags no longer leak into the file, newlines are kept, and entries read as clean Markdown: `##` headings, blank-line separated paragraphs and lists, fenced code blocks, links as `[text](absolute-url)`, no HTML, entities decoded. The content comes from Jekyll's own single Liquid render, captured by a pass-through converter (highest priority, matches Markdown and HTML sources only, returns the content unchanged, contributes no output extension) and finalized in the `post_convert` hook. The plugin never renders Liquid a second time, so stateful tags such as numbered citations keep their numbering.
+- If nothing was captured for an entry, a warning is logged and its body is left out of `llms-full.txt`.
 - The description fallback no longer renders the excerpt, so a Liquid error there can't abort the build. It reads the excerpt source as plain text.
 - The link to `llms.txt` is added to the final rendered output of every HTML page and document (`post_render`), so it works with layouts. Before, it only touched `site.pages` whose own source contained `</head>`. The href follows `baseurl`, and `link_tag: false` turns it off.
 - Documents and pages are excluded when they have `sitemap: false`, a `robots` value containing `noindex`, or belong to a collection with `output: false`, as well as `llms_txt: false`.
@@ -17,7 +17,7 @@ All notable changes to this project will be documented in this file.
 ### Changed
 - The injected tag is now `<link rel="describedby" href="/llms.txt">`, the relation the llmstxt.org spec recommends. `rel="ai"` is not part of the spec and is no longer emitted.
 - The plugin is opt-in: with no `llms_txt` key in `_config.yml` it writes no files and injects no tags. Sites that already have the block are unaffected.
-- Requires Ruby 3.0 or newer.
+- Requires Ruby 3.0 or newer and Jekyll 4.2 or newer (`post_convert` hook).
 - `llms-full.txt` has a blank line after each section heading.
 
 ### Removed

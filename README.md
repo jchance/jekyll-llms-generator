@@ -99,14 +99,14 @@ The excerpt is read as plain text, with Liquid tags removed and Markdown strippe
 
 **`/llms-full.txt`** (when `full: true`) holds the full text of every listed entry. Each one has a `### [Title](url)` heading, a `> description` blockquote, the body, and a `---` separator.
 
-The body is the page's own content after Liquid has run (`{% include %}`, `{% cite %}` and `{{ }}` are resolved), before your layout is applied, so navigation and footers stay out. It's written as plain Markdown:
+The body is the page's own content after Jekyll has run Liquid on it (`{% include %}`, `{% cite %}` and `{{ }}` are resolved), before Markdown conversion and before your layout, so navigation and footers stay out. The plugin doesn't run Liquid itself. A small pass-through converter records what Jekyll's single Liquid render produced, so stateful tags (numbered citations, counters, once-per-page scripts) behave exactly as they do without the plugin. The result is plain Markdown:
 
 - headings stay as `##` lines, with paragraphs and lists separated by blank lines
 - fenced code blocks (and `{% highlight %}` blocks) come out as fenced blocks
 - links are `[text](absolute-url)`, with relative links resolved against your `url` and `baseurl`
 - HTML tags are removed and entities are decoded
 
-If Liquid fails on one entry, the plugin logs a warning and leaves that entry's body out. The build carries on.
+If nothing was captured for an entry (for example a `.txt` page, which Jekyll doesn't convert), the plugin logs a warning and leaves that entry's body out. A Liquid error in a page fails the build the way it does without the plugin.
 
 ## Discovery
 
@@ -116,7 +116,7 @@ Crawlers also check `<your-site>/llms.txt` directly, and the header link in `llm
 
 ## Compatibility
 
-- Jekyll 3.7 to 4.x
+- Jekyll 4.2 to 4.x (the capture uses the `post_convert` hook)
 - Ruby 3.0 or newer (CI runs 3.1, 3.2 and 3.3)
 - GitHub Pages works through the `remote_theme` workflow (list the plugin in `plugins:`)
 

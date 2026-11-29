@@ -21,5 +21,5 @@ Gem::Specification.new do |spec|
   spec.files = Dir["{lib}/**/*", "LICENSE.txt", "README.md", "CHANGELOG.md"]
   spec.require_paths = ["lib"]
 
-  spec.add_dependency "jekyll", ">= 3.7", "< 5.0"
+  spec.add_dependency "jekyll", ">= 4.2", "< 5.0"
 end

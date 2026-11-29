@@ -34,6 +34,21 @@ module Jekyll
         @states.delete(site)
       end
 
+      # Stack of items being rendered, innermost last. Documents push in
+      # :pre_render and pop in :post_convert, so a nested render of another
+      # document cannot overwrite the outer one's capture.
+      def capture_stack
+        @capture_stack ||= []
+      end
+
+      # Called by the pass-through converter with Jekyll's own Liquid-resolved
+      # source. Keeps the last value seen for the innermost item; the item's
+      # own convert call is always the last one before its :post_convert.
+      def record(content)
+        frame = capture_stack.last
+        frame[:content] = content if frame && frame[:wanted]
+      end
+
       def warn(message)
         Jekyll.logger.warn("LlmsTxt:", message)
       end
@@ -52,6 +67,7 @@ module Jekyll
         return
       end
 
+      LlmsTxt.capture_stack.clear
       resolved = resolve_sections
       state = {
         generator: self,
@@ -85,22 +101,13 @@ module Jekyll
       lines.join("\n") + "\n"
     end
 
-    # Resolves Liquid in an item's source and cleans it into Markdown-ish text.
-    # Returns nil (after a warning) when Liquid fails, so the build carries on.
-    def capture_body(item, payload)
-      site = item.site
-      source = item.content.to_s
-      if render_with_liquid?(item)
-        info = {
-          registers: { site: site, page: payload["page"] },
-          strict_filters: liquid_option(site, "strict_filters"),
-          strict_variables: liquid_option(site, "strict_variables")
-        }
-        # A fresh template, not Jekyll's cached one for this file: a Liquid
-        # template keeps its registers between renders, so sharing it would
-        # leak this pass's state (e.g. "script already printed") into the
-        # page's real render.
-        source = Liquid::Template.parse(source, line_numbers: true).render!(payload, info)
+    # Cleans the Liquid-resolved source Jekyll's own render handed to the
+    # pass-through converter into Markdown-ish text. No Liquid is evaluated
+    # here. Returns nil (after a warning) when nothing was captured.
+    def clean_body(item, source)
+      if source.nil?
+        LlmsTxt.warn("no rendered content captured for #{item_label(item)}; its body is left out of llms-full.txt")
+        return nil
       end
 
       page_url = item.url
@@ -143,16 +150,6 @@ module Jekyll
       end
     rescue URI::Error
       href
-    end
-
-    def liquid_option(site, key)
-      (site.config["liquid"] || {})[key]
-    end
-
-    def render_with_liquid?(item)
-      return true unless item.respond_to?(:render_with_liquid?)
-
-      item.render_with_liquid?
     end
 
     def markdown?(item)
@@ -366,13 +363,56 @@ module Jekyll
     end
   end
 
-  # Capture each listed document's Liquid-resolved source, before conversion
-  # and layouts, with the same payload Jekyll renders it with.
-  Hooks.register [:pages, :documents], :pre_render do |item, payload|
-    state = LlmsTxt.state_for(item.site)
-    next unless state && state[:wanted][item]
+  # Pass-through converter. Jekyll runs every matching converter, in priority
+  # order, on the content after Liquid and before layouts. This one runs first,
+  # records what it is given for the item being rendered, and returns it
+  # unchanged, so llms-full.txt reuses Jekyll's single Liquid render. It
+  # returns nil from #output_ext, which Jekyll drops, so no page's output
+  # extension or permalink changes. It only matches Markdown and HTML sources.
+  module Converters
+    class LlmsTxtCapture < Converter
+      safe true
+      priority :highest
 
-    body = state[:generator].capture_body(item, payload)
+      def matches(ext)
+        e = ext.to_s.downcase
+        return true if [".html", ".htm"].include?(e)
+
+        @markdown_exts ||= @config["markdown_ext"].to_s.split(",").map { |x| ".#{x.strip.downcase}" }
+        @markdown_exts.include?(e)
+      end
+
+      def output_ext(_ext)
+        nil
+      end
+
+      def convert(content)
+        LlmsTxt.record(content)
+        content
+      end
+    end
+  end
+
+  Hooks.register [:pages, :documents], :pre_render do |item, _payload|
+    state = LlmsTxt.state_for(item.site)
+    next unless state
+
+    LlmsTxt.capture_stack.push(item: item, wanted: state[:wanted][item] ? true : false, content: nil)
+  end
+
+  Hooks.register [:pages, :documents], :post_convert do |item|
+    state = LlmsTxt.state_for(item.site)
+    next unless state
+
+    stack = LlmsTxt.capture_stack
+    idx = stack.rindex { |f| f[:item].equal?(item) }
+    next if idx.nil?
+
+    frame = stack[idx]
+    stack.slice!(idx..-1)
+    next unless frame[:wanted]
+
+    body = state[:generator].clean_body(item, frame[:content])
     state[:bodies][item] = body if body
   end
 

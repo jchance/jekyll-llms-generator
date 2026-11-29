@@ -28,22 +28,20 @@ end
 Liquid::Template.register_tag("once_per_render", OncePerRenderTag)
 
 
-# Fails the first time it is rendered, then works (Jekyll renders each page
-# once for the plugin and once for real).
-class FlakyTag < Liquid::Tag
-  @calls = 0
+# Stateful, like a numbered citation tag: every render advances a class-level
+# counter and prints it. One Liquid render per document gives 1, 2, 3...
+class CounterTag < Liquid::Tag
+  @count = 0
   class << self
-    attr_accessor :calls
+    attr_accessor :count
   end
 
   def render(_context)
-    self.class.calls += 1
-    raise "boom" if self.class.calls == 1
-
-    "flaky ok"
+    self.class.count += 1
+    "n#{self.class.count}n"
   end
 end
-Liquid::Template.register_tag("flaky", FlakyTag)
+Liquid::Template.register_tag("counter", CounterTag)
 
 class LlmsTxtIntegrationTest < Minitest::Test
   LAYOUT = <<~HTML
@@ -139,22 +137,18 @@ class LlmsTxtIntegrationTest < Minitest::Test
     assert_includes full, "(https://example.com/blog/2026/01/02/liquid-post.html)"
   end
 
-  def test_liquid_failure_skips_body_and_does_not_crash
-    FlakyTag.calls = 0
-    files = standard_files(
-      "_posts/2026-01-03-flaky.md" => "---\ntitle: Flaky\ndate: 2026-01-03\n---\nBefore {% flaky %} after.\n"
-    )
-    build(files)
+  def test_body_is_skipped_with_a_warning_when_nothing_was_captured
+    # .txt pages are not matched by the capture converter, so there is no
+    # rendered source for the body. The build must carry on without it.
+    config = { "llms_txt" => { "full" => true, "sections" => [{ "title" => "Pages", "pages" => ["/notes.txt"] }] } }
+    build(standard_files("notes.txt" => "---\ntitle: Notes\n---\nplain text\n"), config)
     full = dest("llms-full.txt")
-    assert_includes full, "### [Flaky]"
-    refute_includes full, "flaky ok"
-    assert_equal 1, full.scan("Before").length # only in the description
-    assert_includes full, "### [Liquid Post]"
-    assert_includes dest("2026/01/03/flaky.html"), "flaky ok"
+    assert_includes full, "### [Notes](https://example.com/notes.txt)"
+    refute_includes full, "plain text"
   end
 
-  # The extra Liquid pass must not share state with Jekyll's own render of the
-  # page: a tag that prints something once per render still has to print it.
+  # llms-full.txt must not disturb Jekyll's own render of the page: a tag that
+  # prints something once per render still has to print it.
   def test_extra_liquid_pass_leaves_no_state_for_the_real_render
     files = standard_files(
       "_posts/2026-01-04-once.md" => "---\ntitle: Once\ndate: 2026-01-04\n---\nA {% once_per_render %} B {% once_per_render %} C\n"
@@ -162,6 +156,89 @@ class LlmsTxtIntegrationTest < Minitest::Test
     build(files)
     assert_equal 1, dest("2026/01/04/once.html").scan("once ok").length
     assert_includes dest("llms-full.txt"), "A once ok B  C"
+  end
+
+  # Stateful tags advance once per document, so pages and llms-full.txt agree.
+  def test_stateful_tag_is_rendered_once_per_document
+    CounterTag.count = 0
+    files = standard_files(
+      "_posts/2026-01-04-first.md" => "---\ntitle: First\ndate: 2026-01-04\n---\nCount {% counter %} here.\n",
+      "_posts/2026-01-05-second.md" => "---\ntitle: Second\ndate: 2026-01-05\n---\nCount {% counter %} there.\n"
+    )
+    build(files)
+    pages = { "First" => dest("2026/01/04/first.html")[/n(\d+)n/, 1], "Second" => dest("2026/01/05/second.html")[/n(\d+)n/, 1] }
+    assert_equal %w[1 2], pages.values.sort
+    assert_equal 2, CounterTag.count
+    full = dest("llms-full.txt")
+    pages.each do |title, n|
+      section = full[/### \[#{title}\].*?\n---\n/m]
+      assert_includes section, "Count n#{n}n", "#{title} body should match its page"
+    end
+  end
+
+  # A page that prints other posts' excerpts renders them (through the same
+  # converters) while its own Liquid runs. That must not become its body.
+  def test_nested_excerpt_render_is_not_recorded_as_the_outer_body
+    files = standard_files(
+      "_posts/2026-01-04-with-excerpt.md" => "---\ntitle: With Excerpt\ndate: 2026-01-04\n---\nEXCERPT-TEXT here.\n\nSecond paragraph.\n",
+      "index.md" => "---\nlayout: default\ntitle: Home\n---\nOuter start.\n\n{% for post in site.posts %}{{ post.excerpt }}{% endfor %}\n\nOuter end.\n"
+    )
+    config = { "llms_txt" => { "full" => true, "sections" => [
+      { "title" => "Pages", "pages" => ["/"] },
+      { "title" => "Posts", "collection" => "posts" }
+    ] } }
+    build(files, config)
+    full = dest("llms-full.txt")
+    home = full[/### \[Home\].*?\n---\n/m]
+    assert_includes home, "Outer start."
+    assert_includes home, "Outer end."
+    assert_includes home, "EXCERPT-TEXT here."
+    refute_includes home, "Second paragraph"
+    post = full[/### \[With Excerpt\].*?\n---\n/m]
+    assert_includes post, "Second paragraph."
+  end
+
+  # The converter must not change output extensions, permalinks or content.
+  def test_capture_converter_leaves_every_output_untouched
+    files = standard_files(
+      "md-page.markdown" => "---\ntitle: MD Page\n---\n# Hi\n",
+      "html-page.html" => "---\ntitle: HTML Page\n---\n<h2>Head</h2><p>Body {{ site.title }}</p>\n",
+      "assets/main.scss" => "---\n---\n$c: red;\na { color: $c; }\n",
+      "feed.xml" => "---\n---\n<feed>{{ site.title }}</feed>\n",
+      "data.json" => "---\n---\n{\"t\": \"{{ site.title }}\"}\n"
+    )
+    site = build(files)
+    assert_includes dest("md-page.html"), "<h1 id=\"hi\">Hi</h1>"
+    assert_includes dest("html-page.html"), "<p>Body Example</p>"
+    assert_includes dest("assets/main.css"), "color: red"
+    assert_equal "<feed>Example</feed>\n", dest("feed.xml")
+    assert_equal "{\"t\": \"Example\"}\n", dest("data.json")
+    assert_includes dest("2026/01/02/liquid-post.html"), "<h2 id=\"first-heading\">First heading</h2>"
+
+    capture = Jekyll::Converters::LlmsTxtCapture
+    %w[.scss .xml .json .txt .css].each do |ext|
+      refute site.converters.any? { |c| c.is_a?(capture) && c.matches(ext) }, "#{ext} must not be matched"
+    end
+    exts = site.pages.to_h { |pg| [pg.name, pg.output_ext] }
+    assert_equal ".html", exts["md-page.markdown"]
+    assert_equal ".html", exts["html-page.html"]
+    assert_equal ".css", exts["main.scss"]
+    assert_equal ".xml", exts["feed.xml"]
+    assert_equal ".json", exts["data.json"]
+  end
+
+  def test_render_with_liquid_false_and_html_sources
+    files = standard_files(
+      "_posts/2026-01-04-raw.md" => "---\ntitle: Raw\ndate: 2026-01-04\nrender_with_liquid: false\n---\nLiteral {{ site.title }} stays.\n",
+      "about.html" => "---\ntitle: About\n---\n<h2>Head</h2><p>Body {{ site.title }}.</p>\n"
+    )
+    config = { "llms_txt" => { "full" => true, "sections" => [
+      { "title" => "Posts", "collection" => "posts" }, { "title" => "Pages", "pages" => ["/about.html"] }
+    ] } }
+    build(files, config)
+    full = dest("llms-full.txt")
+    assert_includes full[/### \[Raw\].*?\n---\n/m], "Literal {{ site.title }} stays."
+    assert_includes full[/### \[About\].*?\n---\n/m], "## Head\n\nBody Example."
   end
 
   # 2 and 3
