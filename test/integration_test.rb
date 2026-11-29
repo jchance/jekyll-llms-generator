@@ -15,6 +15,19 @@ class CiteTag < Liquid::Tag
 end
 Liquid::Template.register_tag("cite", CiteTag)
 
+# Emits its text once per render, tracking that in the Liquid registers the
+# way asset-injecting tags do (a script or stylesheet printed once per page).
+class OncePerRenderTag < Liquid::Tag
+  def render(context)
+    return "" if context.registers[:once_per_render_emitted]
+
+    context.registers[:once_per_render_emitted] = true
+    "once ok"
+  end
+end
+Liquid::Template.register_tag("once_per_render", OncePerRenderTag)
+
+
 # Fails the first time it is rendered, then works (Jekyll renders each page
 # once for the plugin and once for real).
 class FlakyTag < Liquid::Tag
@@ -138,6 +151,17 @@ class LlmsTxtIntegrationTest < Minitest::Test
     assert_equal 1, full.scan("Before").length # only in the description
     assert_includes full, "### [Liquid Post]"
     assert_includes dest("2026/01/03/flaky.html"), "flaky ok"
+  end
+
+  # The extra Liquid pass must not share state with Jekyll's own render of the
+  # page: a tag that prints something once per render still has to print it.
+  def test_extra_liquid_pass_leaves_no_state_for_the_real_render
+    files = standard_files(
+      "_posts/2026-01-04-once.md" => "---\ntitle: Once\ndate: 2026-01-04\n---\nA {% once_per_render %} B {% once_per_render %} C\n"
+    )
+    build(files)
+    assert_equal 1, dest("2026/01/04/once.html").scan("once ok").length
+    assert_includes dest("llms-full.txt"), "A once ok B  C"
   end
 
   # 2 and 3

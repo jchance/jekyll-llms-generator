@@ -96,7 +96,11 @@ module Jekyll
           strict_filters: liquid_option(site, "strict_filters"),
           strict_variables: liquid_option(site, "strict_variables")
         }
-        source = site.liquid_renderer.file(item.path).parse(source).render!(payload, info)
+        # A fresh template, not Jekyll's cached one for this file: a Liquid
+        # template keeps its registers between renders, so sharing it would
+        # leak this pass's state (e.g. "script already printed") into the
+        # page's real render.
+        source = Liquid::Template.parse(source, line_numbers: true).render!(payload, info)
       end
 
       page_url = item.url
