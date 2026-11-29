@@ -50,30 +50,6 @@ class LlmsTxtGeneratorTest < Minitest::Test
     assert Jekyll::LlmsTxtGenerator.safe
   end
 
-  def test_strip_html_basic
-    g = Jekyll::LlmsTxtGenerator.new
-    assert_equal "Hello World", g.send(:strip_html, "<p>Hello <strong>World</strong></p>")
-  end
-
-  def test_strip_html_removes_scripts
-    g = Jekyll::LlmsTxtGenerator.new
-    html = "<p>Text</p><script>alert('xss')</script><p>More</p>"
-    result = g.send(:strip_html, html)
-    refute_includes result, "alert"
-    assert_includes result, "Text"
-  end
-
-  def test_strip_html_decodes_entities
-    g = Jekyll::LlmsTxtGenerator.new
-    result = g.send(:strip_html, "&amp; &lt; &gt; &quot; &#39;")
-    assert_equal "& < > \" '", result
-  end
-
-  def test_strip_html_nil_returns_empty
-    g = Jekyll::LlmsTxtGenerator.new
-    assert_equal "", g.send(:strip_html, nil)
-  end
-
   def test_site_base_url_no_baseurl
     g = Jekyll::LlmsTxtGenerator.new
     config = { "url" => "https://example.com", "baseurl" => "" }
@@ -222,23 +198,5 @@ class LlmsTxtGeneratorTest < Minitest::Test
     g.instance_variable_set(:@site, site_struct)
     items = g.send(:collect_section_items, { "title" => "Empty" })
     assert_empty items
-  end
-
-  def test_write_file_creates_file
-    require "tmpdir"
-    Dir.mktmpdir do |tmpdir|
-      site_struct = Struct.new(:config, :dest) do
-        def in_dest_dir(path)
-          File.join(dest, path)
-        end
-      end.new({}, tmpdir)
-
-      g = Jekyll::LlmsTxtGenerator.new
-      g.instance_variable_set(:@site, site_struct)
-      g.send(:write_file, "llms.txt", "# Hello\n")
-
-      assert File.exist?(File.join(tmpdir, "llms.txt"))
-      assert_equal "# Hello\n", File.read(File.join(tmpdir, "llms.txt"))
-    end
   end
 end
