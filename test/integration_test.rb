@@ -1,6 +1,7 @@
 # frozen_string_literal: true
 
 require "minitest/autorun"
+require "minitest/mock"
 require "jekyll"
 require "tmpdir"
 require "fileutils"
@@ -225,6 +226,20 @@ class LlmsTxtIntegrationTest < Minitest::Test
     assert_equal ".css", exts["main.scss"]
     assert_equal ".xml", exts["feed.xml"]
     assert_equal ".json", exts["data.json"]
+  end
+
+  # A collection named "pages" fires :pages hooks for its documents as well as
+  # :documents, so every hook runs twice for them.
+  def test_collection_named_pages_is_captured_once
+    files = standard_files("_pages/about.md" => "---\ntitle: About\npermalink: /about/\n---\nAbout {% counter %} body.\n")
+    CounterTag.count = 0
+    config = { "collections" => { "pages" => { "output" => true } },
+               "llms_txt" => { "full" => true, "sections" => [{ "title" => "Pages", "pages" => ["/about/"] }] } }
+    warnings = []
+    Jekyll::LlmsTxt.stub(:warn, ->(m) { warnings << m }) { build(files, config) }
+    assert_empty warnings
+    assert_includes dest("llms-full.txt"), "About n1n body."
+    assert_equal 1, CounterTag.count
   end
 
   def test_render_with_liquid_false_and_html_sources

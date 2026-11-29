@@ -397,6 +397,10 @@ module Jekyll
     state = LlmsTxt.state_for(item.site)
     next unless state
 
+    # A document in a collection named "pages" fires the hook twice (as :pages
+    # and as :documents), so don't push the same item twice in a row.
+    next if LlmsTxt.capture_stack.last && LlmsTxt.capture_stack.last[:item].equal?(item)
+
     LlmsTxt.capture_stack.push(item: item, wanted: state[:wanted][item] ? true : false, content: nil)
   end
 
