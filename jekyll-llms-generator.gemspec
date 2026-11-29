@@ -12,7 +12,7 @@ Gem::Specification.new do |spec|
   spec.description   = "jekyll-llms-generator is a Jekyll generator plugin that builds a standards-compliant llms.txt file from your site's posts, collections, and pages so AI language models can efficiently discover your content."
   spec.homepage      = "https://github.com/jchance/jekyll-llms-generator"
   spec.license       = "MIT"
-  spec.required_ruby_version = ">= 2.7.0"
+  spec.required_ruby_version = ">= 3.0"
 
   spec.metadata["homepage_uri"]    = spec.homepage
   spec.metadata["source_code_uri"] = spec.homepage
